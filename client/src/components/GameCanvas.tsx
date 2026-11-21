@@ -439,24 +439,26 @@ function NameGate({
       aria-labelledby="name-gate-title"
     >
       <div className="name-gate__panel technical-panel">
+        <div className="name-gate__language">
+          <label className="name-gate__label" htmlFor="masumen-language">
+            {t("言語")}
+          </label>
+          <select
+            id="masumen-language"
+            className="name-gate__input"
+            aria-label={t("言語を選択")}
+            value={getLanguage()}
+            onChange={event => setLanguage(event.target.value)}
+          >
+            {languages.map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
         <p className="eyebrow">{msg("プレイの準備")}</p>
         <h1 id="name-gate-title">{msg("マスメン")}</h1>
-        <label className="name-gate__label" htmlFor="masumen-language">
-          {t("言語")}
-        </label>
-        <select
-          id="masumen-language"
-          className="name-gate__input"
-          aria-label={t("言語を選択")}
-          value={getLanguage()}
-          onChange={event => setLanguage(event.target.value)}
-        >
-          {languages.map(([id, label]) => (
-            <option key={id} value={id}>
-              {label}
-            </option>
-          ))}
-        </select>
         <p className="name-gate__copy">
           {msg(
             "名前を入力すると、名前と記録がランキングに公開されます。空欄でも遊べます。"
