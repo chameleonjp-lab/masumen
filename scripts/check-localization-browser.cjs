@@ -39,6 +39,27 @@ async function run() {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
     });
     await page.goto(baseUrl); await page.locator('#masumen-language').waitFor({ timeout: 90000 });
+    await page.locator('#masumen-language').selectOption('pt-BR');
+    const localePicker = page.locator('#masumen-language');
+    assert.equal(await localePicker.locator('option').count(), 15);
+    for (const viewport of [{ width: 320, height: 568 }, { width: 402, height: 700 }, { width: 844, height: 390 }]) {
+      await page.setViewportSize(viewport);
+      const fits = await localePicker.evaluate(select => {
+        const row = select.closest('.name-gate__language').getBoundingClientRect();
+        const panel = select.closest('.name-gate__panel');
+        const bounds = panel.getBoundingClientRect();
+        const style = getComputedStyle(panel);
+        const title = panel.querySelector('h1').getBoundingClientRect();
+        const picker = select.getBoundingClientRect();
+        return Math.abs(row.left - bounds.left - parseFloat(style.paddingLeft) - panel.clientLeft) <= 1 &&
+          Math.abs(row.top - bounds.top - parseFloat(style.paddingTop) - panel.clientTop) <= 1 &&
+          row.bottom <= title.top && picker.height >= 48 &&
+          picker.left >= 0 && picker.right <= innerWidth && picker.top >= 0 && picker.bottom <= innerHeight;
+      });
+      assert.equal(fits, true, `home language picker stays top-left at ${viewport.width}×${viewport.height}`);
+    }
+    assert.equal(calls.length, 0, 'choosing the home language never starts a ranking request');
+    await page.setViewportSize({ width: 393, height: 852 });
     await languageModule(page);
     await page.evaluate(() => { window.__testShares = []; window.open = url => { window.__testShares.push(url); return { opener: null }; }; });
     for (const language of languages) {

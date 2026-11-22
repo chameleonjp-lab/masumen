@@ -47,9 +47,11 @@ export function languageFromTag(value: unknown): Language | null {
   const tag = value.trim().replaceAll("_", "-").toLowerCase();
   const parts = tag.split("-");
   if (parts[0] === "zh") {
-    if (parts.includes("hans")) return "zh-Hans";
-    return parts.includes("hant") ||
-      parts.some(part => ["tw", "hk", "mo"].includes(part))
+    const extension = parts.findIndex((part, index) => index > 0 && part.length === 1);
+    const core = extension < 0 ? parts : parts.slice(0, extension);
+    const script = core.find(part => part === "hans" || part === "hant");
+    if (script) return script === "hans" ? "zh-Hans" : "zh-Hant";
+    return core.some(part => ["tw", "hk", "mo"].includes(part))
       ? "zh-Hant"
       : "zh-Hans";
   }
@@ -63,15 +65,16 @@ export function languageFromTag(value: unknown): Language | null {
 
 export function chooseLanguage(
   saved: unknown,
-  browserLanguages: readonly string[] = []
+  browserLanguages: readonly (string | undefined)[] = []
 ): Language {
   const selected = languageFromTag(saved);
   if (selected) return selected;
-  for (const tag of browserLanguages) {
+  const preferences = browserLanguages.filter(tag => typeof tag === "string" && tag.trim());
+  for (const tag of preferences) {
     const candidate = languageFromTag(tag);
     if (candidate) return candidate;
   }
-  return "en";
+  return preferences.length ? "en" : "ja";
 }
 
 function initialLanguage(): Language {
@@ -83,7 +86,9 @@ function initialLanguage(): Language {
   }
   return chooseLanguage(
     saved,
-    typeof window === "undefined" ? [] : (globalThis.navigator?.languages ?? [])
+    typeof window === "undefined" ? [] : [
+      ...(globalThis.navigator?.languages ?? []), globalThis.navigator?.language
+    ]
   );
 }
 let currentLanguage: Language = initialLanguage();
