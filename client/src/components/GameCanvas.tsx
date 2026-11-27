@@ -860,6 +860,15 @@ export default function GameCanvas() {
     };
   }, []);
 
+  const countedPlayRef = useRef<ReturnType<typeof createPlaySession> | null>(null);
+  useEffect(() => {
+    const play = playSessionRef.current;
+    if (entryScreen !== "game" || snapshot.mode !== "battle" || !play || countedPlayRef.current === play) return;
+    countedPlayRef.current = play;
+    const playCounterUrl = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
+    void import(/* @vite-ignore */ playCounterUrl).then(module => module.recordPlayStart("masumen")).catch(() => {});
+  }, [entryScreen, snapshot.mode]);
+
   useEffect(() => {
     if (snapshot.mode !== "result") return;
     const play = playSessionRef.current;
