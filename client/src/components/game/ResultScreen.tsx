@@ -1,11 +1,13 @@
-import { t, translateGameText, formatNumber } from "@/i18n";
+import { t, translateGameText, formatNumber, getLanguage } from "@/i18n";
 import { msg } from "@/i18n/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { canShareResultFile, makeResultPng, readResultCard } from "@/game/resultImage";
 import { CHAIN_TECHNIQUES } from "@/game/data/chainTechniques";
 import { scoreRate } from "@/game/systems/ScoreSystem";
 import type { BattleSnapshot } from "@/game/types";
 import {
   LAB_URL,
+  GAME_URL,
   resultShareText,
   shareOrCopy,
   shareStatusText,
@@ -77,14 +79,79 @@ export default function ResultScreen({
     cardsUsed: snapshot.cardsUsed ?? 0,
   });
 
+  const locale = getLanguage();
+  const resultRef = useRef<HTMLElement | null>(null);
+  const downloadRef = useRef<HTMLAnchorElement | null>(null);
+  const activeShare = useRef<{ busy: boolean; fallback: boolean } | null>(null);
+  const [png, setPng] = useState<{
+    snapshot: BattleSnapshot;
+    locale: string;
+    url: string;
+    file: File | null;
+  } | null>(null);
+  const currentPng = png?.snapshot === snapshot && png.locale === locale ? png : null;
+
+  useEffect(() => {
+    const root = resultRef.current;
+    if (!root) return;
+    let alive = true;
+    let url: string | undefined;
+    const epoch = { busy: false, fallback: false };
+    activeShare.current = epoch;
+    const card = readResultCard(root, t("マスメン"));
+    void makeResultPng(root.ownerDocument, card, locale).then(blob => {
+      if (!alive || !blob) return;
+      try {
+        url = URL.createObjectURL(blob);
+        let file: File | null = null;
+        try { if (typeof File === "function") file = new File([blob], "masumen-result.png", { type: "image/png" }); }
+        catch { /* Blob downloads still work without the File constructor. */ }
+        setPng({ snapshot, locale, url, file });
+      } catch { /* Text-only fallback still works. */ }
+    });
+    return () => {
+      alive = false;
+      activeShare.current = null;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [snapshot, locale]);
+
   const shareResult = () => {
-    void shareOrCopy(shareText).then(result =>
-      setShareStatus(shareStatusText(result))
-    );
+    const epoch = activeShare.current;
+    if (epoch?.busy) return;
+    const status = (result: Parameters<typeof shareStatusText>[0]) => {
+      if (activeShare.current === epoch) setShareStatus(shareStatusText(result));
+    };
+    // Keep the URL as a separate Web Share member; the existing text
+    // composer keeps its original body and fallback when files are unavailable.
+    const payload = currentPng?.file ? {
+      files: [currentPng.file],
+      text: shareText.split("\n").filter(line => line.trim() !== GAME_URL).join("\n"),
+      url: GAME_URL,
+    } : null;
+    if (epoch && !epoch.fallback && payload && canShareResultFile(payload)) {
+      epoch.busy = true;
+      const settled = (ok: boolean, error?: unknown) => {
+        epoch.busy = false;
+        if (ok) status("shared");
+        else if (typeof error === "object" && error !== null && "name" in error && error.name === "AbortError") {
+          status("cancelled");
+        } else {
+          // The next user gesture may still save and open the text composer.
+          epoch.fallback = true;
+          status("failed");
+        }
+      };
+      try { void navigator.share(payload).then(() => settled(true), error => settled(false, error)); }
+      catch (error) { settled(false, error); }
+      return;
+    }
+    if (currentPng) downloadRef.current?.click();
+    void shareOrCopy(shareText).then(status);
   };
 
   return (
-    <section className="result-console result-console-rich" aria-live="polite">
+    <section ref={resultRef} className="result-console result-console-rich" aria-live="polite">
       <p className="eyebrow">
         {msg("戦闘結果 / {0}", t(outcomeLabel(snapshot)))}
       </p>
@@ -181,6 +248,11 @@ export default function ResultScreen({
         >
           {msg("Xでシェア")}
         </button>
+        {currentPng && (
+          <a className="result-lab-link" ref={downloadRef} href={currentPng.url} download="masumen-result.png">
+            PNG ↓
+          </a>
+        )}
         <p className="ranking-status" role="status">
           {translateGameText(rankingStatus)}
         </p>
