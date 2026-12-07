@@ -1,3 +1,4 @@
+import { createMasumenStartCapture } from "@/game/start-capture.mjs";
 import {
   t,
   translateGameText,
@@ -860,11 +861,26 @@ export default function GameCanvas() {
     };
   }, []);
 
+  const sharedStartCaptureRef = useRef<ReturnType<typeof createMasumenStartCapture> | null>(null);
+  useEffect(() => {
+    const capture = createMasumenStartCapture();
+    sharedStartCaptureRef.current = capture;
+    return () => {
+      capture.dispose();
+      if (sharedStartCaptureRef.current === capture) sharedStartCaptureRef.current = null;
+    };
+  }, []);
+
   const countedPlayRef = useRef<ReturnType<typeof createPlaySession> | null>(null);
   useEffect(() => {
     const play = playSessionRef.current;
     if (entryScreen !== "game" || snapshot.mode !== "battle" || !play || countedPlayRef.current === play) return;
     countedPlayRef.current = play;
+    const capture = sharedStartCaptureRef.current;
+    if (capture?.enabled) {
+      capture.recordStart();
+      return;
+    }
     const playCounterUrl = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
     void import(/* @vite-ignore */ playCounterUrl).then(module => module.recordPlayStart("masumen")).catch(() => {});
   }, [entryScreen, snapshot.mode]);
