@@ -152,3 +152,19 @@ test('same-tab recovery escapes repeated cached import failures', async()=>{
  assert.equal(f.local.size+f.committed.size,0);
  assert.deepEqual(handed,[{slug:'masumen',id,startedAt:time,legacyOwned:true}]);
 });
+
+test('staged mode survives a legacy receiver and an OFF reopen without changing start identity',async()=>{
+ const f=fixture(), seen=[];
+ const old=success(seen);
+ const pending=open({...f,batchMode:'default'},()=>old);
+ pending.recordStart();await pending.resume();
+ assert.deepEqual(seen,[]);
+ assert.equal(f.committed.size,1);
+ assert.match([...f.committed.keys()][0],/pre-client-start:v2:masumen:/);
+ const modern=success(seen);
+ Object.assign(modern.recordPlayStart,{durable:async (slug='', opts={})=>{seen.push({slug,...opts});return true;}});
+ const reopened=open(f,()=>modern);
+ await reopened.resume();await reopened.resume();
+ assert.deepEqual(seen,[{slug:'masumen',id,startedAt:time,mode:'default',requireBatch:true}]);
+ assert.equal(f.committed.size,0);
+});
