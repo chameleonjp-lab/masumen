@@ -134,3 +134,18 @@ test('async collector confirmation survives rejected acknowledgement without a f
    {slug:'masumen',id,startedAt:time,legacyOwned:true},
  ]);
 });
+
+test('same-tab recovery escapes repeated cached import failures', async()=>{
+ const f=fixture(), handed=[], seen=new Set();
+ const client=open(f,(attempt)=>{
+   if(seen.has(attempt))throw Error('cached failure');
+   seen.add(attempt);
+   if(seen.size<=7)throw Error('temporary outage');
+   return success(handed);
+ });
+ client.recordStart();
+ for(let i=0;i<8;i++)await client.resume();
+ assert.equal(seen.size,8);
+ assert.equal(f.local.size+f.committed.size,0);
+ assert.deepEqual(handed,[{slug:'masumen',id,startedAt:time,legacyOwned:true}]);
+});
