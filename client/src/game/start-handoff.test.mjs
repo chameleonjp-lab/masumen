@@ -168,3 +168,27 @@ test('staged mode survives a legacy receiver and an OFF reopen without changing 
  assert.deepEqual(seen,[{slug:'masumen',id,startedAt:time,mode:'default',requireBatch:true}]);
  assert.equal(f.committed.size,0);
 });
+
+test('a partial storage read does not hand a possibly duplicated start to either route',async()=>{
+ const f=fixture(), seen=[];
+ const prefix='chameleonjp-lab:pre-client-start:';
+ const legacy=prefix+'v1:masumen:'+id, staged=prefix+'v2:masumen:'+id;
+ f.committed.set(legacy,JSON.stringify({id,slug:'masumen',startedAt:time}));
+ f.committed.set(staged,JSON.stringify({id,slug:'masumen',startedAt:time,mode:'default'}));
+ const list=f.backup.list;
+ let denied=true;
+ f.backup.list=async key=>{
+   if(denied&&key.startsWith(prefix+'v1:'))throw Error('temporary read failure');
+   return list(key);
+ };
+ const receiver=success(seen);
+ Object.assign(receiver.recordPlayStart,{durable:async (slug='', opts={})=>{seen.push({slug,...opts});return true;}});
+ const game=open(f,()=>receiver);
+ await game.resume();
+ assert.equal(f.committed.size,2);
+ assert.deepEqual(seen,[]);
+ denied=false;
+ await game.resume();
+ assert.equal(f.committed.size,2);
+ assert.deepEqual(seen,[]);
+});
