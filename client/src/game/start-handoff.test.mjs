@@ -152,3 +152,43 @@ test('same-tab recovery escapes repeated cached import failures', async()=>{
  assert.equal(f.local.size+f.committed.size,0);
  assert.deepEqual(handed,[{slug:'masumen',id,startedAt:time,legacyOwned:true}]);
 });
+
+test('staged mode survives a legacy receiver and an OFF reopen without changing start identity',async()=>{
+ const f=fixture(), seen=[];
+ const old=success(seen);
+ const pending=open({...f,batchMode:'default'},()=>old);
+ pending.recordStart();await pending.resume();
+ assert.deepEqual(seen,[]);
+ assert.equal(f.committed.size,1);
+ assert.match([...f.committed.keys()][0],/pre-client-start:v2:masumen:/);
+ const modern=success(seen);
+ Object.assign(modern.recordPlayStart,{durable:async (slug='', opts={})=>{seen.push({slug,...opts});return true;}});
+ const reopened=open(f,()=>modern);
+ await reopened.resume();await reopened.resume();
+ assert.deepEqual(seen,[{slug:'masumen',id,startedAt:time,mode:'default',requireBatch:true}]);
+ assert.equal(f.committed.size,0);
+});
+
+test('a partial storage read does not hand a possibly duplicated start to either route',async()=>{
+ const f=fixture(), seen=[];
+ const prefix='chameleonjp-lab:pre-client-start:';
+ const legacy=prefix+'v1:masumen:'+id, staged=prefix+'v2:masumen:'+id;
+ f.committed.set(legacy,JSON.stringify({id,slug:'masumen',startedAt:time}));
+ f.committed.set(staged,JSON.stringify({id,slug:'masumen',startedAt:time,mode:'default'}));
+ const list=f.backup.list;
+ let denied=true;
+ f.backup.list=async key=>{
+   if(denied&&key.startsWith(prefix+'v1:'))throw Error('temporary read failure');
+   return list(key);
+ };
+ const receiver=success(seen);
+ Object.assign(receiver.recordPlayStart,{durable:async (slug='', opts={})=>{seen.push({slug,...opts});return true;}});
+ const game=open(f,()=>receiver);
+ await game.resume();
+ assert.equal(f.committed.size,2);
+ assert.deepEqual(seen,[]);
+ denied=false;
+ await game.resume();
+ assert.equal(f.committed.size,2);
+ assert.deepEqual(seen,[]);
+});
