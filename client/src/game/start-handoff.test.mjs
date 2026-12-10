@@ -219,3 +219,30 @@ for (const existing of ['v1', 'v2']) {
     assert.deepEqual(handed,[{id:uuid,startedAt:priorTime,...options}]);
   });
 }
+
+test('transient import failure retries while the same page stays open, with one bounded timer',async()=>{
+  const f=fixture(), seen=[], timers=new Map();
+  let imports=0,clock=time,count=0;
+  const clockHost={...host,setTimeout:(fn,ms)=>{timers.set(++count,{fn,ms});return count},
+    clearTimeout:key=>timers.delete(key)};
+  const tab=makeStartHandoff({slug:'masumen',host:clockHost,newId:()=>id,now:()=>clock,enabled:true,
+    load:async()=>{if(++imports<=2) throw Error('503 fixture'); return success(seen)},...f});
+  const tick=async expected=>{
+    assert.equal(timers.size,1);
+    const [key,{fn,ms}]=timers.entries().next().value;
+    assert.equal(ms,expected);
+    timers.delete(key); clock+=ms;
+    fn(); await tab.resume();
+  };
+  await tab.resume(); assert.equal(timers.size,0,'empty home does not start a timer');
+  tab.recordStart(); await tab.resume();
+  assert.equal(imports,1);
+  assert.equal(f.committed.size,1);
+  assert.equal(timers.size,1,'failed module import must schedule retry even without a network event');
+  await tab.resume(); assert.equal(imports,1,'ordinary events do not bypass backoff');
+  await tick(15_000); assert.equal(imports,2);
+  await tick(30_000); assert.equal(imports,3);
+  assert.deepEqual(seen,[{slug:'masumen',id,startedAt:time,legacyOwned:true}]);
+  assert.equal(f.committed.size,0); assert.equal(timers.size,0);
+  tab.dispose();
+});

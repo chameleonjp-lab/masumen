@@ -87,4 +87,36 @@ try {
  await second.waitForTimeout(150);
  assert.equal(seen.length,1,"the acknowledged start must not be handed off again after reload");
  console.log(engine.name()+": failed import + blocked local journal + close/reopen, original one legacy start recovered");
+ await second.close();
+ up=false;
+ const failedBefore=blockedImports;
+ const samePage=await context.newPage();
+ await samePage.clock.install();
+ await samePage.addInitScript(()=>{
+   const native=window.setTimeout.bind(window);
+   window.startRetryScheduled=0;
+   window.setTimeout=(fn,ms,...args)=>{
+     if(ms===15000) window.startRetryScheduled++;
+     return native(fn,ms,...args);
+   };
+ });
+ await samePage.goto(same);
+ await samePage.waitForFunction(()=>window.capture);
+ const [startFloor,startCeiling]=await samePage.evaluate(()=>{
+   const lower=Date.now(); window.capture.recordStart(); return [lower,Date.now()];
+ });
+ for(let i=0;i<100&&blockedImports===failedBefore;i++)await new Promise(r=>setTimeout(r,20));
+ assert.equal(blockedImports,failedBefore+1);
+ await samePage.waitForFunction(()=>window.startRetryScheduled===1);
+ up=true;
+ assert.equal(seen.length,1);
+ await samePage.clock.runFor(15000);
+ for(let i=0;i<100&&seen.length===1;i++)await new Promise(r=>setTimeout(r,20));
+ assert.equal(seen.length,2,"transient import recovers in the same open tab without lifecycle events");
+ assert.ok(seen[1].startedAt>=startFloor && seen[1].startedAt<=startCeiling);
+ assert.equal(seen[1].legacyOwned,true);
+ assert.notEqual(seen[0].id,seen[1].id);
+ await samePage.clock.runFor(60000);
+ assert.equal(seen.length,2);
+ console.log(engine.name()+": separate open-tab start recovered after 15s with no page reopen or network event");
 } finally {await browser.close();}
