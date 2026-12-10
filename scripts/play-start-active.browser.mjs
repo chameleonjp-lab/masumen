@@ -11,12 +11,12 @@ const browser=await engine.launch(engine===chromium&&process.env.CHROMIUM_PATH?{
 try {
  const context=await browser.newContext({serviceWorkers:"block"});
  const seen=[];
- let up=false;
+ let up=false, blockedImports=0;
  await context.route("**/*",async route=>{
    const url=new URL(route.request().url());
    if(url.origin!==origin)return route.abort();
    if(url.pathname==="/chameleonjp_lab/play-start.js"){
-    if(!up)return route.abort();
+    if(!up){blockedImports++;return route.abort();}
     return route.fulfill({contentType:"text/javascript",body:`
       export const recordPlayStart=Object.assign(()=>{throw Error("Expected async ownership");},{
         batchOnlyProtocol:1,durable:(slug,o)=>globalThis.receive({slug,...o})
@@ -59,12 +59,28 @@ try {
    });
    return result;
  },keyPrefix);
+ const saved=await first.evaluate(async ()=>{
+   const db=await new Promise((resolve,reject)=>{
+    const request=indexedDB.open("chameleonjp-lab:pre-client-start-backup:v1:masumen");
+    request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+   });
+   try {
+    return await new Promise((resolve,reject)=>{
+     const read=db.transaction("receipts").objectStore("receipts").getAll();
+     read.onsuccess=()=>resolve(read.result.map(raw=>JSON.parse(raw)));read.onerror=()=>reject(read.error);
+    });
+   } finally {db.close();}
+ });
+ assert.equal(saved.length,1);
+ assert.deepEqual(saved[0],{slug:"masumen",id:saved[0].id,startedAt:expected});
+ for(let i=0;i<100&&!blockedImports;i++)await new Promise(r=>setTimeout(r,20));
+ assert.equal(blockedImports,1,"shared module must actually fail before the tab is closed");
  await first.close();
  up=true;
  const second=await context.newPage();await second.goto(same);await second.waitForFunction(()=>window.capture);
  for(let i=0;i<100&&seen.length===0;i++)await new Promise(r=>setTimeout(r,20));
  assert.equal(seen.length,1);
- assert.deepEqual(seen[0],{slug:"masumen",id:seen[0].id,startedAt:expected,legacyOwned:true});
+ assert.deepEqual(seen[0],{slug:"masumen",id:saved[0].id,startedAt:expected,legacyOwned:true});
  assert.match(seen[0].id,/^[0-9a-f-]{36}$/);
  await second.reload();await second.waitForFunction(()=>window.capture);
  await second.evaluate(()=>window.dispatchEvent(new Event("online")));
