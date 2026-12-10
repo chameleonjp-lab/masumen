@@ -101,7 +101,7 @@ for (const delayAt of ['empty snapshot', 'module import', 'second snapshot']) {
 test('storage getter failure does not switch off staged capture or mint a second ID',()=>{
  const host=new EventTarget();
  Object.assign(host,{
-  location:{origin:'https://chameleonjp-lab.github.io'},
+  location:{origin:'https://chameleonjp-lab.github.io',pathname:'/masumen/'},
   navigator:{onLine:false},CustomEvent,crypto:{randomUUID:()=>id},
  });
  Object.defineProperty(host,'localStorage',{get(){throw new DOMException('blocked','SecurityError');}});

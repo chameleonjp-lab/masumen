@@ -1,12 +1,12 @@
 import { createStartBackup } from "./start-backup.mjs";
 import { makeStartHandoff } from "./start-handoff.mjs";
 
-// Do not enable this until current enrollment and authoritative count path
-// have been verified, including named starts counted by their existing API.
-const ENABLE_STAGED_HANDOFF = false;
-export function createMasumenStartCapture({ host = globalThis, enabled = ENABLE_STAGED_HANDOFF } = {}) {
+// Save before loading the shared collector. This captures only the existing
+// legacy start route: do not set batchMode or change ranking/API enrollment.
+export function createMasumenStartCapture({ host = globalThis, enabled = true } = {}) {
   const inactive = { enabled: false, recordStart: () => false, dispose: () => {} };
   if (!enabled || host.location?.origin !== "https://chameleonjp-lab.github.io"
+      || !["/masumen/", "/masumen/index.html"].includes(host.location?.pathname)
       || typeof host.crypto?.randomUUID !== "function") return inactive;
   // The storage getter itself can throw. Retain the same start in the
   // IndexedDB fallback (or in memory while both stores are unavailable).
