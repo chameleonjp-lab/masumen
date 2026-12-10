@@ -246,3 +246,28 @@ test('transient import failure retries while the same page stays open, with one 
   assert.equal(f.committed.size,0); assert.equal(timers.size,0);
   tab.dispose();
 });
+
+test('staged retry caps delay, does not import offline, and stops on dispose',async()=>{
+  const f=fixture(), timers=new Map(), pending=[];
+  let counter=0, imports=0;
+  const controlled={...host,navigator:{onLine:true},
+    setTimeout:(fn,ms)=>{timers.set(++counter,fn);pending.push(ms);return counter},
+    clearTimeout:key=>timers.delete(key)};
+  const tab=makeStartHandoff({slug:'masumen',host:controlled,newId:()=>id,now:()=>time,
+    enabled:true,load:async()=>{imports++;throw Error('fixture transient')},...f});
+  const tick=async()=>{
+    assert.equal(timers.size,1);
+    const [k,fn]=timers.entries().next().value;
+    timers.delete(k); fn(); await tab.resume();
+  };
+  tab.recordStart(); await tab.resume();
+  for(let i=0;i<7;i++) await tick();
+  assert.deepEqual(pending,[15_000,30_000,60_000,120_000,240_000,300_000,300_000,300_000]);
+  assert.equal(imports,8);
+  controlled.navigator.onLine=false;
+  await tick(); assert.equal(imports,8); assert.equal(timers.size,0);
+  controlled.navigator.onLine=true; await tab.resume();
+  assert.equal(imports,9); assert.equal(timers.size,1);
+  tab.dispose(); assert.equal(timers.size,0); await tab.resume(); assert.equal(imports,9);
+  assert.equal(f.committed.size,1,'dispose leaves unhanded-off valid data intact');
+});
