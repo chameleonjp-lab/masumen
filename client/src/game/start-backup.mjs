@@ -1,11 +1,11 @@
 // This database contains only fixed start UUIDs/timestamps. No ranking data.
 export function createStartBackup(host, slug) {
-  let factory;
-  try { factory = host.indexedDB; } catch { return undefined; }
-  if (!factory) return undefined;
+  if (!('indexedDB' in host)) return undefined;
   const databaseName = 'chameleonjp-lab:pre-client-start-backup:v1:' + slug;
   const storeName = 'receipts';
   const open = () => new Promise((resolve, reject) => {
+    const factory = host.indexedDB;
+    if (!factory) { reject(Error('start backup unavailable')); return; }
     const req = factory.open(databaseName, 1);
     let blocked = false;
     req.onblocked = () => { blocked = true; reject(Error('start backup blocked')); };
