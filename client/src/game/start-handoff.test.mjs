@@ -308,3 +308,24 @@ async function verifyConcurrentRecovery() {
 }
 
 test('a stale tab cannot reissue an already acknowledged legacy start',verifyConcurrentRecovery);
+
+test('a cold storage read failure retries without a new game or import',async()=>{
+ const f=fixture(), seen=[], timers=new Map(); let seq=0, calls=0, denied=true;
+ const context={...host,setTimeout(fn,ms){timers.set(++seq,{fn,ms});return seq;},clearTimeout(k){timers.delete(k);}};
+ const k='chameleonjp-lab:pre-client-start:v1:masumen:'+id;
+ f.committed.set(k,JSON.stringify({id,slug:'masumen',startedAt:time}));
+ const list=f.backup.list;
+ f.backup.list=async prefix=>{if(denied)throw Error('first scan denied');return list(prefix);};
+ const game=open({...f,host:context},index=>{assert.equal(index,0);calls++;return success(seen);});
+ await game.resume();
+ assert.deepEqual(seen,[]);
+ assert.deepEqual([...timers.values()].map(x=>x.ms),[15000]);
+ denied=false;
+ await game.resume();await game.resume();
+ assert.deepEqual(seen,[],'navigation must not shorten storage retry');
+ const [[token,timer]]=[...timers];timers.delete(token);timer.fn();
+ await game.resume();
+ assert.equal(calls,1);assert.equal(f.committed.size,0);
+ assert.deepEqual(seen,[{slug:'masumen',id,startedAt:time,legacyOwned:true}]);
+ game.dispose(); assert.equal(timers.size,0);
+});
