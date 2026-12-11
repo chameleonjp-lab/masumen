@@ -101,7 +101,7 @@ for (const delayAt of ['empty snapshot', 'module import', 'second snapshot']) {
 test('storage getter failure does not switch off staged capture or mint a second ID',()=>{
  const host=new EventTarget();
  Object.assign(host,{
-  location:{origin:'https://chameleonjp-lab.github.io'},
+  location:{origin:'https://chameleonjp-lab.github.io',pathname:'/masumen/'},
   navigator:{onLine:false},CustomEvent,crypto:{randomUUID:()=>id},
  });
  Object.defineProperty(host,'localStorage',{get(){throw new DOMException('blocked','SecurityError');}});
@@ -219,3 +219,92 @@ for (const existing of ['v1', 'v2']) {
     assert.deepEqual(handed,[{id:uuid,startedAt:priorTime,...options}]);
   });
 }
+
+test('transient import failure retries while the same page stays open, with one bounded timer',async()=>{
+  const f=fixture(), seen=[], timers=new Map();
+  let imports=0,clock=time,count=0;
+  const clockHost={...host,setTimeout:(fn,ms)=>{timers.set(++count,{fn,ms});return count},
+    clearTimeout:key=>timers.delete(key)};
+  const tab=makeStartHandoff({slug:'masumen',host:clockHost,newId:()=>id,now:()=>clock,enabled:true,
+    load:async()=>{if(++imports<=2) throw Error('503 fixture'); return success(seen)},...f});
+  const tick=async expected=>{
+    assert.equal(timers.size,1);
+    const [key,{fn,ms}]=timers.entries().next().value;
+    assert.equal(ms,expected);
+    timers.delete(key); clock+=ms;
+    fn(); await tab.resume();
+  };
+  await tab.resume(); assert.equal(timers.size,0,'empty home does not start a timer');
+  tab.recordStart(); await tab.resume();
+  assert.equal(imports,1);
+  assert.equal(f.committed.size,1);
+  assert.equal(timers.size,1,'failed module import must schedule retry even without a network event');
+  await tab.resume(); assert.equal(imports,1,'ordinary events do not bypass backoff');
+  await tick(15_000); assert.equal(imports,2);
+  await tick(30_000); assert.equal(imports,3);
+  assert.deepEqual(seen,[{slug:'masumen',id,startedAt:time,legacyOwned:true}]);
+  assert.equal(f.committed.size,0); assert.equal(timers.size,0);
+  tab.dispose();
+});
+
+test('staged retry caps delay, does not import offline, and stops on dispose',async()=>{
+  const f=fixture(), timers=new Map(), pending=[];
+  let counter=0, imports=0;
+  const controlled={...host,navigator:{onLine:true},
+    setTimeout:(fn,ms)=>{timers.set(++counter,fn);pending.push(ms);return counter},
+    clearTimeout:key=>timers.delete(key)};
+  const tab=makeStartHandoff({slug:'masumen',host:controlled,newId:()=>id,now:()=>time,
+    enabled:true,load:async()=>{imports++;throw Error('fixture transient')},...f});
+  const tick=async()=>{
+    assert.equal(timers.size,1);
+    const [k,fn]=timers.entries().next().value;
+    timers.delete(k); fn(); await tab.resume();
+  };
+  tab.recordStart(); await tab.resume();
+  for(let i=0;i<7;i++) await tick();
+  assert.deepEqual(pending,[15_000,30_000,60_000,120_000,240_000,300_000,300_000,300_000]);
+  assert.equal(imports,8);
+  controlled.navigator.onLine=false;
+  await tick(); assert.equal(imports,8); assert.equal(timers.size,0);
+  controlled.navigator.onLine=true; await tab.resume();
+  assert.equal(imports,9); assert.equal(timers.size,1);
+  tab.dispose(); assert.equal(timers.size,0); await tab.resume(); assert.equal(imports,9);
+  assert.equal(f.committed.size,1,'dispose leaves unhanded-off valid data intact');
+});
+
+async function verifyConcurrentRecovery() {
+ const slug = "masumen", startedAt = 1796828399000, id = '33333333-3333-4333-8333-333333333333';
+ const key='chameleonjp-lab:pre-client-start:v1:'+slug+':'+id;
+ for(const changed of [false,true]){
+  const data=new Map([[key,JSON.stringify({id,slug,startedAt})]]),seen=[],checks=[];
+  const backup={
+   async list(prefix){return [...data].filter(([k])=>k.startsWith(prefix)).map(([key,raw])=>({key,raw}));},
+   async removeIfEqual(key,raw){if(data.get(key)===raw)data.delete(key);},
+  };
+  const denied={get length(){throw Error('fixture denies LocalStorage');},getItem(){throw Error('fixture denies LocalStorage');}};
+  const host={location:{origin:'https://chameleonjp-lab.github.io'},navigator:{onLine:true,locks:{
+   async request(key,options,run){checks.push(key);return run({name:key});},
+  }}};
+  let release,atImport;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const entered=new Promise(resolve=>{atImport=resolve;});
+  const sender=who=>({recordPlayStart:Object.assign(()=>false,{batchOnlyProtocol:1,durable:async(slug,record)=>{
+    seen.push({who,slug,...record});return true;
+  }})});
+  const create=load=>makeStartHandoff({slug,host,storage:denied,backup,enabled:true,legacyOnly:true,load});
+  const later=create(async()=>{atImport();await gate;return sender('later');});
+  const wait=later.resume();await entered;
+  try{
+   await create(()=>sender('first')).resume();
+   assert.equal(data.has(key),false);
+   if(changed)data.set(key,JSON.stringify({id,slug,startedAt:startedAt+1000}));
+  }finally{release();}
+  await wait;
+  assert.deepEqual(checks,[key,key]);
+  assert.deepEqual(seen,[{who:'first',slug,id,startedAt,legacyOwned:true}]);
+  assert.equal(data.has(key),changed);
+  if(changed)assert.equal(JSON.parse(data.get(key)).startedAt,startedAt+1000);
+ }
+}
+
+test('a stale tab cannot reissue an already acknowledged legacy start',verifyConcurrentRecovery);
