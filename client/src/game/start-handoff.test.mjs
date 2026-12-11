@@ -329,3 +329,29 @@ test('a cold storage read failure retries without a new game or import',async()=
  assert.deepEqual(seen,[{slug:'masumen',id,startedAt:time,legacyOwned:true}]);
  game.dispose(); assert.equal(timers.size,0);
 });
+
+test('an unreadable local twin stays pending while an independent start is delivered',async()=>{
+ const f=fixture(), seen=[], timers=new Map();let seq=0;
+ const context={...host,setTimeout(fn,ms){timers.set(++seq,{fn,ms});return seq;},clearTimeout(k){timers.delete(k);}};
+ const k='chameleonjp-lab:pre-client-start:v1:masumen:'+id;
+ const otherId='12345678-1234-4123-8123-123456789abd', other=k.slice(0,-id.length)+otherId;
+ const before=JSON.stringify({id,slug:'masumen',startedAt:time});
+ const after=JSON.stringify({id,slug:'masumen',startedAt:time+120000});
+ f.local.set(k,after);f.committed.set(k,before);
+ f.committed.set(other,JSON.stringify({id:otherId,slug:'masumen',startedAt:time+5}));
+ const read=f.storage.getItem;let hidden=true;
+ f.storage.getItem=key=>{if(hidden&&key===k)throw Error('temporary local key denied');return read(key);};
+ const game=open({...f,host:context},()=>success(seen));
+ await game.resume();
+ assert.deepEqual(seen,[{slug:'masumen',id:otherId,startedAt:time+5,legacyOwned:true}]);
+ assert.equal(f.committed.get(k),before);
+ assert.equal(f.local.get(k),after);
+ assert.deepEqual([...timers.values()].map(x=>x.ms),[15000]);
+ hidden=false;
+ const [[token,timer]]=[...timers];timers.delete(token);timer.fn();
+ await game.resume();
+ assert.equal(seen.length,1,'conflicting dates remain pending after restoring access');
+ assert.equal(f.committed.get(k),before);
+ assert.equal(f.local.get(k),after);
+ game.dispose();
+});
