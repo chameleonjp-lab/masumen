@@ -19,14 +19,21 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
       return {key, raw, row, batch:true};
   }
   let busy, cached, attempt = 0, dirty = false;
-  let retryTimer, loadFailures = 0, disposed = false;
+  let retryTimer, loadFailures = 0, scanFailures = 0, disposed = false;
   // Only known pending rows trigger a timer. Wait longer after each failed
   // load; visibility and frequent plays cannot bypass a scheduled retry.
   function deferLoad() {
     cached = undefined;
     attempt += 1;
+    scheduleRetry(Math.min(5 * 60_000, 15_000 * 2 ** Math.min(loadFailures++, 5)));
+  }
+  function deferScan() {
+    const delays = [15_000, 30_000, 60_000];
+    scheduleRetry(delays[scanFailures]);
+    scanFailures = Math.min(scanFailures + 1, delays.length - 1);
+  }
+  function scheduleRetry(delay) {
     if (disposed || retryTimer !== undefined || typeof host.setTimeout !== 'function') return;
-    const delay = Math.min(5 * 60_000, 15_000 * 2 ** Math.min(loadFailures++, 5));
     retryTimer = host.setTimeout(() => {
       retryTimer = undefined;
       void resume();
@@ -82,7 +89,8 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
         }
         const stores = await Promise.allSettled([prefix, staged].map(key => Promise.resolve().then(() => backup.list(key))));
         // A partial read can hide the same ID in the other route. Retry without acknowledging either copy.
-        if (stores.some(result => result.status !== 'fulfilled')) return [];
+        if (stores.some(result => result.status !== 'fulfilled')) return null;
+        scanFailures = 0;
         const unique = new Map(local.map(x => [x.key, x]));
         const conflicts = new Set();
         for (const {key, raw} of stores.flatMap(result => result.status === 'fulfilled' ? result.value : [])) {
@@ -99,6 +107,7 @@ export function makeStartHandoff({slug, host, storage, newId, now, load, backup,
       do {
         dirty = false;
         const queued = await durablePending();
+        if (queued === null) { deferScan(); return; }
         if (!queued.length) continue;
         // After a transient failure use a different import URL; browsers
         // can cache the rejection for that module in this document.
