@@ -1,7 +1,7 @@
 import { t, formatNumber } from "@/i18n";
 export const GAME_URL = "https://chameleonjp-lab.github.io/masumen/";
 export const LAB_URL =
-  "https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=masumen";
+  (globalThis.location?.origin === "https://chameleonjp.com" ? "https://chameleonjp.com/chameleonjp_lab/ranking.html?game=masumen" : "https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=masumen");
 const SUPABASE_URL = "https://mlpnjgezrnhdxsxolyzj.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY =
   "sb_publishable_drzcy0v97knU6FgjqSgBHw_0A9XPdFM";

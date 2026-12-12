@@ -881,7 +881,7 @@ export default function GameCanvas() {
       capture.recordStart();
       return;
     }
-    const playCounterUrl = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
+    const playCounterUrl = (globalThis.location?.origin === "https://chameleonjp.com" ? "https://chameleonjp.com/chameleonjp_lab/play-start.js" : "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js");
     void import(/* @vite-ignore */ playCounterUrl).then(module => module.recordPlayStart("masumen")).catch(() => {});
   }, [entryScreen, snapshot.mode]);
 
