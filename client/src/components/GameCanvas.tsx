@@ -615,6 +615,7 @@ export default function GameCanvas() {
   const [playerName, setPlayerName] = useState(() => readPlayerName());
   const [entryScreen, setEntryScreen] = useState<"name" | "game">("name");
   const [centerCardIndex, setCenterCardIndex] = useState(0);
+  const demoRef = useRef(false);
   const inputReadyRef = useRef(false);
   const keyboardBindingsRef = useRef<KeyboardBindings>(readKeyboardBindings());
   inputReadyRef.current = startup.status === "ready" && entryScreen === "game";
@@ -711,8 +712,10 @@ export default function GameCanvas() {
     let disposed = false;
     const disposeRuntime = startGameRuntime({
       createEngine: () => createGameEngine(canvas),
-      createScene: engine =>
-        createGameScene(engine, canvas, {
+      createScene: engine => {
+        // Match the scene’s automatic controller, even if the URL changes later.
+        demoRef.current = new URLSearchParams(window.location.search).has("demo");
+        return createGameScene(engine, canvas, {
           canAcceptInput: () => inputReadyRef.current,
           getKeyboardBindings: () => keyboardBindingsRef.current,
           onSnapshot: nextSnapshot => {
@@ -725,7 +728,8 @@ export default function GameCanvas() {
               resetPointerInput();
             setSnapshot(nextSnapshot);
           },
-        }),
+        });
+      },
       onReady: createdHandle => {
         controllerRef.current = createdHandle.controller;
         createdHandle.controller.setSoundEnabled?.(soundEnabled);
@@ -874,7 +878,7 @@ export default function GameCanvas() {
   const countedPlayRef = useRef<ReturnType<typeof createPlaySession> | null>(null);
   useEffect(() => {
     const play = playSessionRef.current;
-    if (entryScreen !== "game" || snapshot.mode !== "battle" || !play || countedPlayRef.current === play) return;
+    if (demoRef.current || entryScreen !== "game" || snapshot.mode !== "battle" || !play || countedPlayRef.current === play) return;
     countedPlayRef.current = play;
     const capture = sharedStartCaptureRef.current;
     if (capture?.enabled) {
@@ -1073,7 +1077,7 @@ export default function GameCanvas() {
 
   const beginMasumenPlay = (name: string) => {
     restoredResultRef.current = false;
-    playSessionRef.current = createPlaySession(name);
+    playSessionRef.current = createPlaySession(demoRef.current ? "" : name);
     setRanking([]);
     setEntryScreen("game");
     controllerRef.current?.restart();

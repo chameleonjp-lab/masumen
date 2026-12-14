@@ -31,9 +31,23 @@ try {
    await context.routeWebSocket('**/*',socket=>socket.close());
    await context.exposeFunction('fixtureCapture',(slug,options)=>{received.push({slug,...options});return true;});
    await context.addInitScript(()=>{
+     window.startAttempts=0;
+     window.rankWrites=[];
+     const fetch=window.fetch.bind(window);
+     window.fetch=(input,options)=>{
+       const path=new URL(input.url??input,location.href).pathname;
+       if(/\/(start_masumen_play_v1|finish_masumen_play_v1|submit_score)$/.test(path)){
+         window.rankWrites.push(path);
+         return Promise.reject(new Error("fixture: unexpected write"));
+       }
+       return fetch(input,options);
+     };
      const set=Storage.prototype.setItem;
      Storage.prototype.setItem=function(k,v){
-       if(String(k).startsWith('chameleonjp-lab:pre-client-start:'))throw new DOMException('fixture quota','QuotaExceededError');
+       if(String(k).startsWith('chameleonjp-lab:pre-client-start:')){
+         window.startAttempts++;
+         throw new DOMException('fixture quota','QuotaExceededError');
+       }
        return set.call(this,k,v);
      };
    });
@@ -55,10 +69,10 @@ try {
      if(!body)return route.fulfill({status:404});
      return route.fulfill({body,contentType:types[extname(path)]||'application/octet-stream'});
    });
-   const load=async()=>{
+   const load=async(search='')=>{
      const p=await context.newPage();
      p.on('pageerror',e=>errors.push(e.message));
-     await p.goto(origin+base,{waitUntil:'domcontentloaded'});
+     await p.goto(origin+base+search,{waitUntil:'domcontentloaded'});
      await p.locator('#masumen-player-name').waitFor();
      return p;
    };
@@ -96,6 +110,7 @@ try {
    assert.equal(original.slug,slug); assert.match(original.id,/^[a-f0-9-]{36}$/);
    assert.ok(Number.isSafeInteger(original.startedAt));
    assert.equal(received.length,0);
+   assert.ok(await play.evaluate(()=>window.startAttempts>0));
    await play.close();
    onlineModule=true;
    const opened=await load();
@@ -108,6 +123,17 @@ try {
    await opened.locator('#masumen-player-name').waitFor();
    await opened.waitForTimeout(200);
    assert.equal(received.length,1);
+   await opened.close();
+   // A named demo enters battle under the automatic controller alone.
+   const demo=await load('?demo&seed=12345');
+   await demo.locator('#masumen-player-name').fill('Demo');
+   await demo.locator('.name-gate__submit').click();
+   await demo.locator('.game-shell[data-mode="battle"]').waitFor({timeout:20000});
+   await demo.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+   assert.equal(await demo.evaluate(()=>window.startAttempts),0,'no new shared receipt for auto battle');
+   assert.deepEqual(await demo.evaluate(()=>window.rankWrites),[],'no provisional ranked start');
+   assert.deepEqual(await stored(demo),[]);
+   assert.equal(received.length,1,'only the previous real battle');
    assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
    console.log(engine.name()+': actual packaged battle, preparation 0; one original receipt recovered from home without replay');
    await context.close();
